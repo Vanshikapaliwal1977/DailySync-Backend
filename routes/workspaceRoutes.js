@@ -8,6 +8,7 @@ const {
   getWorkspaceById,
   regenerateInviteCode,
   leaveWorkspace,
+  previewInvite,
 } = require('../controllers/workspaceController');
 const {
   getWorkspaceTasks,
@@ -21,6 +22,7 @@ router.use(protect);
 router.get('/', getMyWorkspaces);
 router.post('/', createWorkspace);
 router.post('/join', joinWorkspace);
+router.get('/invite/:code', previewInvite);
 
 router.get('/:id', requireWorkspaceMember, getWorkspaceById);
 router.post('/:id/regenerate-invite', requireWorkspaceMember, regenerateInviteCode);

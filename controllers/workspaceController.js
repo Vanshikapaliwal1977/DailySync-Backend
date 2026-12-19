@@ -1,4 +1,6 @@
 const Workspace = require('../models/Workspace');
+const Task = require('../models/Task');
+const { normalizeInviteCode, isValidInviteCode } = require('../utils/inviteCode');
 
 const populateWorkspace = (query) =>
   query
@@ -27,14 +29,23 @@ const getMyWorkspaces = async (req, res, next) => {
  */
 const createWorkspace = async (req, res, next) => {
   try {
-    const { name, color, category } = req.body || {};
+    const { name, color, category, inviteCode } = req.body || {};
     const trimmedName = String(name || '').trim();
 
     if (trimmedName.length < 2) {
       return res.status(400).json({ message: 'Workspace name must be at least 2 characters' });
     }
 
+    // The client may propose the code it already showed the user; it is kept
+    // only when well-formed and unused.
+    const proposed = normalizeInviteCode(inviteCode);
+    const code = await Workspace.createUniqueInviteCode(
+      trimmedName,
+      isValidInviteCode(proposed) ? proposed : undefined
+    );
+
     const workspace = await Workspace.create({
+      inviteCode: code,
       name: trimmedName,
       color: color ? String(color).trim() : '#5A8F76',
       category: category ? String(category).trim() : 'Design',
@@ -60,21 +71,21 @@ const createWorkspace = async (req, res, next) => {
 const joinWorkspace = async (req, res, next) => {
   try {
     const { inviteCode } = req.body || {};
-    const normalizedCode = String(inviteCode || '').trim().toLowerCase();
 
-    if (!normalizedCode) {
+    if (!normalizeInviteCode(inviteCode)) {
       return res.status(400).json({ message: 'Invite code is required' });
     }
 
-    const workspace = await Workspace.findOneAndUpdate(
-      { inviteCode: normalizedCode },
+    const found = await Workspace.findByInviteCode(inviteCode);
+    if (!found) {
+      return res.status(404).json({ message: 'Invalid or expired invite code' });
+    }
+
+    const workspace = await Workspace.findByIdAndUpdate(
+      found._id,
       { $addToSet: { members: req.user._id } },
       { new: true }
     );
-
-    if (!workspace) {
-      return res.status(404).json({ message: 'Invalid or expired invite code' });
-    }
 
     const populated = await populateWorkspace(Workspace.findById(workspace._id));
     return res.status(200).json({ workspace: populated });
@@ -106,7 +117,7 @@ const regenerateInviteCode = async (req, res, next) => {
       return res.status(403).json({ message: 'Only the workspace owner can regenerate the invite code' });
     }
 
-    req.workspace.inviteCode = Workspace.generateInviteCode();
+    req.workspace.inviteCode = await Workspace.createUniqueInviteCode(req.workspace.name);
     await req.workspace.save();
 
     const populated = await populateWorkspace(Workspace.findById(req.workspace._id));
@@ -137,7 +148,51 @@ const leaveWorkspace = async (req, res, next) => {
   }
 };
 
+/**
+ * GET /api/workspaces/invite/:code
+ * Previews the workspace an invite code points to, so the user can confirm
+ * before joining. Returns only what an invitee needs to recognise it.
+ */
+const previewInvite = async (req, res, next) => {
+  try {
+    const workspace = await Workspace.findByInviteCode(req.params.code);
+    if (!workspace) {
+      return res.status(404).json({ message: 'No workspace matches that code' });
+    }
+
+    await workspace.populate([
+      { path: 'owner', select: 'name' },
+      { path: 'members', select: 'name' },
+    ]);
+
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const postedToday = await Task.distinct('createdBy', {
+      workspace: workspace._id,
+      createdAt: { $gte: startOfToday },
+    });
+
+    return res.status(200).json({
+      workspace: {
+        _id: workspace._id,
+        name: workspace.name,
+        color: workspace.color,
+        category: workspace.category,
+        inviteCode: workspace.inviteCode,
+        owner: { _id: workspace.owner._id, name: workspace.owner.name },
+        memberCount: workspace.members.length,
+        members: workspace.members.slice(0, 8).map((m) => ({ _id: m._id, name: m.name })),
+        postedToday: postedToday.length,
+        alreadyMember: workspace.members.some((m) => m._id.equals(req.user._id)),
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 module.exports = {
+  previewInvite,
   getMyWorkspaces,
   createWorkspace,
   joinWorkspace,
