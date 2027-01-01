@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Task = require('../models/Task');
 const Workspace = require('../models/Workspace');
+const { getPresence } = require('../utils/presence');
 
 const { PRIORITIES, STATUSES, getDefaultDueDate } = Task;
 
@@ -17,15 +18,19 @@ const parseDueDate = (value) => {
 
 /**
  * GET /api/workspaces/:workspaceId/tasks
- * Lists all tasks in the workspace, populated with creator details.
+ * Lists all tasks in the workspace, populated with creator details, along with
+ * who is online. The app polls this, so both stay fresh with one request.
  */
 const getWorkspaceTasks = async (req, res, next) => {
   try {
-    const tasks = await Task.find({ workspace: req.workspace._id })
-      .populate('createdBy', 'name email')
-      .sort({ createdAt: -1 });
+    const [tasks, presence] = await Promise.all([
+      Task.find({ workspace: req.workspace._id })
+        .populate('createdBy', 'name email')
+        .sort({ createdAt: -1 }),
+      getPresence(req.workspace.members, req.user._id),
+    ]);
 
-    return res.status(200).json({ tasks });
+    return res.status(200).json({ tasks, presence });
   } catch (error) {
     return next(error);
   }

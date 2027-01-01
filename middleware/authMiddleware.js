@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { touchLastSeen } = require('../utils/presence');
 
 /**
  * Express middleware that verifies the Bearer JWT and attaches the authenticated user.
@@ -24,6 +25,7 @@ const protect = async (req, res, next) => {
     }
 
     req.user = user;
+    touchLastSeen(user);
     return next();
   } catch (error) {
     return res.status(401).json({ message: 'Not authorized: invalid or expired token' });
